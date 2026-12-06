@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Magazzino">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Magazzino fiere</title>
+<style>
+:root{--bg:#1b1715;--card:#2a2420;--line:#4a3f38;--tx:#ece6df;--mut:#a89d92;--ac:#c2a15a;--red:#9b3b46;--ok:#6f9a6a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);background:var(--bg);color:var(--tx);font:17px/1.35 Georgia,"Times New Roman",serif;-webkit-user-select:none;user-select:none}
+header{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:22px;margin:0;font-weight:600;letter-spacing:.02em}
+.st{color:var(--mut);font-size:15px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--red);margin-right:6px}.on .dot{background:var(--ok)}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 16px;min-height:48px;cursor:pointer}
+button.pri{background:var(--ac);color:#1b1715;border-color:var(--ac);font-weight:700}
+button:active{transform:scale(.98)}button:disabled{opacity:.4}
+input{background:#14110f;border:1px solid var(--line);border-radius:8px;padding:12px;min-height:48px;width:100%;-webkit-user-select:text;user-select:text}
+.row{display:flex;gap:10px;margin:12px 0;align-items:center}.row>*{flex:1}.row>button{flex:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.p{text-align:left;display:flex;flex-direction:column;gap:4px;min-height:84px}.p b{font-weight:600}.p span{color:var(--mut);font-size:15px}.p.out{opacity:.35}
+.cart{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.ln{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0}.ln div{display:flex;gap:6px;align-items:center}
+.pay{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.pay button.sel{border-color:var(--ac);background:#3a3026}
+.tot{font-size:26px;font-weight:700;display:flex;justify-content:space-between}
+.msg{margin:8px 0;color:var(--ac)}.gate{position:fixed;inset:0;background:rgba(10,8,7,.94);display:flex;align-items:center;justify-content:center;padding:24px;z-index:9}.gate>div{max-width:440px}
+details{margin:14px 0;color:var(--mut)}summary{min-height:44px;display:flex;align-items:center}
+</style>
+</head>
+<body>
+<header><h1>Magazzino fiere</h1><div class="st" id="st"></div></header>
+<div id="gate"></div>
+<div class="row"><input id="fiera" placeholder="Nome fiera di oggi"><button id="sync">Sincronizza</button></div>
+<div class="msg" id="msg"></div>
+<div class="grid" id="grid"></div>
+<div class="cart" id="cart"></div>
+<details><summary>Impostazioni</summary>
+<div class="row"><input id="url" placeholder="URL dello script Google (…/exec)"></div>
+<div class="row"><input id="token" placeholder="Parola segreta"></div>
+<button id="saveset">Salva impostazioni</button>
+</details>
+<script>
+const $=s=>document.querySelector(s);
+const S=Object.assign({url:'',token:'',fiera:'',prodotti:[],num:1,coda:[],giorno:'',forza:''},JSON.parse(localStorage.getItem('mag')||'{}'));
+const save=()=>localStorage.setItem('mag',JSON.stringify(S));
+const oggi=()=>new Date().toLocaleDateString('sv');
+const eur=n=>n.toFixed(2).replace('.',',')+' €';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const METODI=['Contanti','Carta','Satispay','PayPal','Altro'];
+let cart={},pay='',ricevuto='',busy=false;
+const P=n=>S.prodotti.find(p=>p.nome===n);
+const totale=()=>Object.entries(cart).reduce((t,[n,q])=>t+q*P(n).prezzo,0);
+
+function gateNeeded(){
+  if(S.forza===oggi())return null;
+  if(S.coda.length&&S.giorno!==oggi())return 'Hai '+S.coda.length+' vendite non inviate. Collegati a internet e invia prima di iniziare.';
+  if(S.giorno!==oggi())return 'Scarica prodotti, prezzi e quantità di oggi.';
+  return null;
+}
+function render(){
+  $('#st').className='st'+(navigator.onLine?' on':'');
+  $('#st').innerHTML='<span class="dot"></span>'+(navigator.onLine?'Online':'Offline')+' · da inviare: '+S.coda.length;
+  const g=gateNeeded();
+  $('#gate').innerHTML=g?`<div class="gate"><div><h2>Prima di iniziare</h2><p>${g}</p><div class="row"><button class="pri" onclick="sync()">Sincronizza</button><button onclick="forza()">Avvia comunque</button></div><div class="msg">${esc($('#msg').textContent)}</div></div></div>`:'';
+  $('#grid').innerHTML=S.prodotti.map(p=>`<button class="p${p.qty<=0?' out':''}" data-n="${esc(p.nome)}"><b>${esc(p.nome)}</b><span>${eur(p.prezzo)} · disp. ${p.qty}</span></button>`).join('')||'<p class="st">Nessun prodotto. Premi Sincronizza.</p>';
+  const lines=Object.entries(cart);
+  $('#cart').innerHTML=lines.length?lines.map(([n,q])=>`<div class="ln"><span>${esc(n)}</span><div><button data-m="${esc(n)}">−</button><b>${q}</b><button data-a="${esc(n)}">+</button><span style="width:70px;text-align:right">${eur(q*P(n).prezzo)}</span></div></div>`).join('')
+   +`<div class="tot"><span>Totale</span><span>${eur(totale())}</span></div><div class="pay">${METODI.map(m=>`<button data-pay="${m}" class="${pay===m?'sel':''}">${m}</button>`).join('')}</div>`
+   +(pay==='Contanti'?`<div class="row"><input id="ric" inputmode="decimal" placeholder="Ricevuto (€)" value="${esc(ricevuto)}"><b id="resto"></b></div>`:'')
+   +`<div class="row"><button onclick="svuota()">Annulla</button><button class="pri" id="ok" ${pay?'':'disabled'}>Conferma vendita</button></div>`
+   :'<span class="st">Tocca un prodotto per aggiungerlo.</span>';
+  resto();
+}
+function resto(){const r=$('#resto');if(!r)return;const v=parseFloat(String(ricevuto).replace(',','.'));r.textContent=isNaN(v)?'':(v>=totale()?'Resto '+eur(v-totale()):'Mancano '+eur(totale()-v));}
+function svuota(){cart={};pay='';ricevuto='';render();}
+function forza(){S.forza=oggi();save();render();}
+function conferma(){
+  const tot=totale(),v=parseFloat(String(ricevuto).replace(',','.'));
+  let first=true;
+  for(const [n,q] of Object.entries(cart)){
+    const p=P(n);
+    S.coda.push({id:crypto.randomUUID(),num:S.num++,data:oggi(),fiera:S.fiera,prodotto:n,qty:q,prezzo:p.prezzo,totale:q*p.prezzo,metodo:pay,
+      ricevuto:first&&pay==='Contanti'&&!isNaN(v)?v:'',resto:first&&pay==='Contanti'&&!isNaN(v)?Math.max(0,v-tot):''});
+    p.qty-=q;first=false;
+  }
+  save();cart={};pay='';ricevuto='';$('#msg').textContent='Vendita registrata.';render();
+  if(navigator.onLine)sync(true);
+}
+async function sync(silent){
+  if(busy)return;if(!S.url||!S.token){$('#msg').textContent='Inserisci URL e parola segreta nelle impostazioni.';render();return;}
+  busy=true;$('#msg').textContent='Sincronizzo…';
+  try{
+    if(S.coda.length){
+      const r=await(await fetch(S.url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token:S.token,rows:S.coda})})).json();
+      if(!r.ok)throw new Error(r.err||'invio rifiutato');
+      S.coda=[];save();
+    }
+    if(!silent||gateNeeded()){
+      const d=await(await fetch(S.url+'?token='+encodeURIComponent(S.token))).json();
+      if(!d.ok)throw new Error(d.err||'download rifiutato');
+      S.prodotti=d.products;S.num=Math.max(S.num,d.nextNum);S.giorno=oggi();S.forza='';
+    }
+    save();$('#msg').textContent='Sincronizzato alle '+new Date().toLocaleTimeString('it',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){$('#msg').textContent='Errore: '+e.message+'. Le vendite restano salvate sull\'iPad.';}
+  busy=false;render();
+}
+$('#grid').onclick=e=>{const b=e.target.closest('[data-n]');if(!b)return;const n=b.dataset.n;if((cart[n]||0)<P(n).qty){cart[n]=(cart[n]||0)+1;render();}else $('#msg').textContent='Finito in magazzino: '+n;};
+$('#cart').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.a&&(cart[b.dataset.a]<P(b.dataset.a).qty))cart[b.dataset.a]++;
+  else if(b.dataset.m){if(--cart[b.dataset.m]<=0)delete cart[b.dataset.m];}
+  else if(b.dataset.pay)pay=b.dataset.pay;
+  else if(b.id==='ok')return conferma();
+  else return;render();};
+$('#cart').oninput=e=>{if(e.target.id==='ric'){ricevuto=e.target.value;resto();}};
+$('#fiera').value=S.fiera;$('#fiera').oninput=e=>{S.fiera=e.target.value;save();};
+$('#url').value=S.url;$('#token').value=S.token;
+$('#saveset').onclick=()=>{S.url=$('#url').value.trim();S.token=$('#token').value.trim();save();$('#msg').textContent='Impostazioni salvate.';};
+$('#sync').onclick=()=>sync();
+addEventListener('online',()=>{render();if(S.coda.length)sync(true);});addEventListener('offline',render);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+render();
+</script>
+</body>
+</html>
